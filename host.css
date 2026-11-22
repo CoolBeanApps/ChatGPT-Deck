@@ -1,0 +1,3 @@
+html[data-chatdeck-open] > body { visibility: hidden !important; overflow: hidden !important; }
+#chatdeck-host { visibility: visible !important; display: block !important; position: fixed !important; inset: 0 !important; z-index: 2147483646 !important; }
+html[data-chatdeck-panel] { color-scheme: dark; }
