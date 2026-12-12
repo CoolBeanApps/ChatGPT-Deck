@@ -16,9 +16,9 @@ const fixture = `<!doctype html><html><head><meta charset="utf-8"><title>ChatGPT
   <div data-testid="conversation-header" role="toolbar"><button data-testid="model-switcher-dropdown-button">ChatGPT model</button><button data-testid="conversation-options-button">More</button><button data-testid="share-chat-button">Share</button><button aria-label="Toggle summary">Toggle summary</button></div>
   <nav data-testid="sidebar"><a href="/c/saved-hh">HH Mobile Repair ads</a><a href="/c/saved-lp">LP candidate graphics</a><a href="/c/saved-app">App Development</a><a href="https://evil.test/c/fake">External fake chat</a></nav>
   <aside data-testid="summary-panel">Summary panel</aside>
-  <main><div class="thread"><h1>How can I help?</h1><article data-testid="conversation-turn-0"><header class="message-header">Assistant</header><p>This is a synthetic conversation used to verify the extension.</p><button data-testid="message-menu">Message options</button></article></div><form><textarea id="prompt-textarea" placeholder="Message ChatGPT"></textarea><button>Send</button></form></main>
+  <main><div class="thread"><h1>How can I help?</h1><article data-testid="conversation-turn-0" data-message-author-role="assistant" data-message-id="historical-answer"><header class="message-header">Assistant</header><p>This is a synthetic conversation used to verify the extension.</p><button data-testid="message-menu">Message options</button></article></div><form><textarea id="prompt-textarea" placeholder="Message ChatGPT"></textarea><button>Send</button></form></main>
   <script>
-  document.querySelector('form').onsubmit=e=>{e.preventDefault();let t=document.querySelector('textarea');let p=document.createElement('p');p.textContent=t.value;document.querySelector('.thread').append(p);t.value='';history.replaceState(null,'','/c/test-'+crypto.randomUUID());let stop=document.createElement('button');stop.dataset.testid='stop-button';stop.textContent='Stop';document.body.append(stop);setTimeout(()=>stop.remove(),2500);};
+  document.querySelector('form').onsubmit=e=>{e.preventDefault();let t=document.querySelector('textarea');let p=document.createElement('p');p.textContent=t.value;p.dataset.messageAuthorRole='user';document.querySelector('.thread').append(p);t.value='';history.replaceState(null,'','/c/test-'+crypto.randomUUID());let stop=document.createElement('button');stop.dataset.testid='stop-button';stop.textContent='Stop';document.body.append(stop);setTimeout(()=>{let answer=document.createElement('article');answer.dataset.messageAuthorRole='assistant';answer.dataset.messageId='new-answer-'+crypto.randomUUID();answer.textContent='Synthetic completed response';document.querySelector('.thread').append(answer);stop.remove();},2500);};
   document.querySelector('[data-testid="conversation-options-button"]').onclick=()=>{let menu=document.createElement('div');menu.setAttribute('role','menu');let rename=document.createElement('button');rename.setAttribute('role','menuitem');rename.textContent='Rename';menu.append(rename);document.body.append(menu);rename.onclick=()=>{menu.remove();let dialog=document.createElement('dialog');dialog.setAttribute('aria-label','Rename chat');dialog.innerHTML='<header>Rename chat</header><label>Chat name<input value="Previous name"></label><button>Save</button>';document.body.append(dialog);dialog.showModal();dialog.querySelector('button').onclick=()=>{document.title=dialog.querySelector('input').value;dialog.remove();};};};
   </script></body></html>`;
 
@@ -37,7 +37,12 @@ const fixture = `<!doctype html><html><head><meta charset="utf-8"><title>ChatGPT
       document.addEventListener('DOMContentLoaded',()=>{let s=document.createElement('style');s.textContent=${JSON.stringify(hostCSS)};document.documentElement.append(s);},{once:true});
       ${sources}
     `});
-    await context.route('https://chatgpt.com/**',route=>route.fulfill({contentType:'text/html',body:fixture,headers:{'Content-Security-Policy':"frame-ancestors 'self'"}}));
+    const syntheticHistory=new Map();
+    await context.route('https://chatgpt.com/**',route=>{
+      const history=syntheticHistory.get(new URL(route.request().url()).pathname);
+      const body=history ? fixture.replace(/(<div class="thread">).*?(<\/div><form>)/s,(_,start,end)=>start+history+end) : fixture;
+      return route.fulfill({contentType:'text/html',body,headers:{'Content-Security-Policy':"frame-ancestors 'self'"}});
+    });
     const page=await context.newPage();
     page.on('pageerror',e=>errors.push(e.message));
     await page.goto('https://chatgpt.com/?chatdeck=1');
@@ -45,6 +50,9 @@ const fixture = `<!doctype html><html><head><meta charset="utf-8"><title>ChatGPT
     await page.locator('iframe').first().waitFor();
     const firstId=stored.chatdeck.workspaces[0].columns[0].id;
     const first=page.frame({name:`chatdeck-column-${firstId}`});
+    await page.waitForFunction(id=>document.querySelector('#chatdeck-host').shadowRoot.querySelector('[data-column-id="'+id+'"]').dataset.status==='Completed',firstId);
+    assert.equal(await page.getByRole('button',{name:'Inbox',exact:true}).isVisible(),true);
+    assert.equal(await cardUnread(page, firstId), false);
     await first.locator('textarea').fill('Unsent draft must survive');
     const columnMenu=async title=>page.getByRole('button',{name:`Options for ${title}`,exact:true}).click();
     const workspaceSettings=async()=>{await page.getByRole('button',{name:'Workspace options',exact:true}).click();await page.getByRole('menuitem',{name:'Workspace settings',exact:true}).click();};
@@ -114,12 +122,54 @@ const fixture = `<!doctype html><html><head><meta charset="utf-8"><title>ChatGPT
     assert.equal(await first.locator('textarea').inputValue(),'Unsent draft must survive');
     console.log('PASS: 15 columns, jump selector, reordering, and workspaces preserve draft and frame identity');
 
+    const notes='Next release\n- Review completed chats\n- Plan the next feature';
+    await page.getByRole('button',{name:'Notepad',exact:true}).click();
+    await page.getByRole('textbox',{name:'Planning notes',exact:true}).fill(notes);
+    await page.getByText('Saved on this device',{exact:true}).waitFor();
+    assert.equal(stored.chatdeck.notes,notes);
+    await page.getByRole('button',{name:'Close notepad',exact:true}).click();
+    await page.getByRole('tab',{name:'Second workspace',exact:true}).click();
+    await page.getByRole('button',{name:'Notepad',exact:true}).click();
+    assert.equal(await page.getByRole('textbox',{name:'Planning notes',exact:true}).inputValue(),notes);
+    await page.keyboard.press('Escape');
+    await page.getByRole('tab',{name:'My workspace',exact:true}).click();
+    console.log('PASS: autosaved notepad is shared across workspaces and closes with Escape');
+
     await page.getByLabel('Jump to column').selectOption(firstId);
     await first.getByRole('button',{name:'Send',exact:true}).click();
     await page.waitForFunction(id=>document.querySelector('#chatdeck-host').shadowRoot.querySelector('[data-column-id="'+id+'"]').dataset.status==='Responding',firstId);
     await page.waitForTimeout(50);
     const active=stored.chatdeck.workspaces[0].columns.find(c=>c.id===firstId);
     assert.match(active.url,/^https:\/\/chatgpt.com\/c\/test-/);
+    await page.getByRole('tab',{name:'Second workspace',exact:true}).click();
+    await page.waitForTimeout(1300);
+    assert.equal(await card.getAttribute('data-status'),'Responding');
+    assert.equal(await page.getByRole('tab',{name:'My workspace, 1 working',exact:true}).locator('.working-dot').isVisible(),true);
+    await page.getByRole('tab',{name:'My workspace, 1 completed chats to review',exact:true}).waitFor();
+    assert.equal(await page.getByRole('button',{name:'Inbox, 1 completed chats to review',exact:true}).isVisible(),true);
+    assert.equal(await cardUnread(page,firstId),true);
+    assert.equal(await page.title(),'(1) ChatGPT Deck');
+    await first.evaluate(()=>window.parent.postMessage({type:'chatdeck:panel',url:location.href,status:'Completed',completionKey:'message:'+document.querySelector('.thread article:last-child').dataset.messageId,title:'ChatGPT'},location.origin));
+    await page.waitForTimeout(100);
+    assert.equal(stored.chatdeck.workspaces[0].columns.find(c=>c.id===firstId).activity.unread,true);
+    await page.getByRole('button',{name:'Inbox, 1 completed chats to review',exact:true}).click();
+    await page.getByRole('button',{name:'Review My client work in My workspace',exact:true}).click();
+    assert.equal(await page.getByRole('tab',{name:'My workspace',exact:true}).getAttribute('aria-selected'),'true');
+    assert.equal(await cardUnread(page,firstId),false);
+    assert.equal(await page.title(),'ChatGPT Deck');
+    // A new response finishing in under one polling interval is still observed.
+    await first.evaluate(()=>{const stop=document.createElement('button');stop.dataset.testid='stop-button';document.body.append(stop);setTimeout(()=>{const answer=document.createElement('article');answer.dataset.messageAuthorRole='assistant';answer.dataset.messageId='fast-answer';answer.textContent='Fast response';document.querySelector('.thread').append(answer);stop.remove();},80);});
+    await page.getByRole('button',{name:'Inbox, 1 completed chats to review',exact:true}).waitFor();
+    await selectedFrame.evaluate(()=>{const stop=document.createElement('button');stop.dataset.testid='stop-button';document.body.append(stop);setTimeout(()=>{const answer=document.createElement('article');answer.dataset.messageAuthorRole='assistant';answer.dataset.messageId='another-answer';document.querySelector('.thread').append(answer);stop.remove();},80);});
+    await page.getByRole('button',{name:'Inbox, 2 completed chats to review',exact:true}).waitFor();
+    assert.equal(await page.getByRole('tab',{name:'My workspace, 2 completed chats to review',exact:true}).isVisible(),true);
+    await page.getByRole('button',{name:'Inbox, 2 completed chats to review',exact:true}).click();
+    await page.getByRole('button',{name:'Review HH Mobile Repair in My workspace',exact:true}).click();
+    assert.equal(await page.getByRole('button',{name:'Inbox, 1 completed chats to review',exact:true}).isVisible(),true);
+    await page.getByRole('button',{name:'Notepad',exact:true}).click();
+    assert.equal(await page.getByRole('button',{name:'Inbox, 1 completed chats to review',exact:true}).isVisible(),true);
+    await page.getByRole('button',{name:'Close notepad',exact:true}).click();
+    console.log('PASS: background working indicators, completed-chat counts, inbox navigation, read acknowledgement, and fast completions');
     assert.equal(await page.locator('.column-footer').count(),0);
     await workspaceSettings();
     const downloadPromise=page.waitForEvent('download');
@@ -128,10 +178,32 @@ const fixture = `<!doctype html><html><head><meta charset="utf-8"><title>ChatGPT
     const backup=JSON.parse(fs.readFileSync(await download.path(),'utf8'));
     assert.equal(backup.workspaces[0].columns.length,15);
     assert.equal(backup.workspaces[1].title,'Second workspace');
+    assert.equal(backup.notes,notes);
+    assert.equal(backup.workspaces[0].columns.find(c=>c.id===firstId).activity.unread,true);
     await page.getByRole('button',{name:'Close dialog',exact:true}).click();
+    for(const frame of page.frames().filter(f=>f!==page.mainFrame() && new URL(f.url()).pathname.startsWith('/c/'))){
+      syntheticHistory.set(new URL(frame.url()).pathname,await frame.locator('.thread').innerHTML());
+    }
     await page.reload();await page.locator('.column').first().waitFor();
     assert.equal(await page.locator('.column').count(),15);
     assert.ok((await page.locator('.column-title').allTextContents()).includes('My client work'));
+    await page.getByRole('button',{name:'Inbox, 1 completed chats to review',exact:true}).waitFor();
+    await page.getByRole('button',{name:'Notepad',exact:true}).click();
+    assert.equal(await page.getByRole('textbox',{name:'Planning notes',exact:true}).inputValue(),notes);
+    await page.getByRole('button',{name:'Close notepad',exact:true}).click();
+    await page.getByRole('button',{name:'Inbox, 1 completed chats to review',exact:true}).click();
+    await page.getByRole('button',{name:'Mark all read',exact:true}).click();
+    assert.equal(await page.getByRole('button',{name:'Inbox',exact:true}).isVisible(),true);
+    await page.getByRole('button',{name:'Close inbox',exact:true}).click();
+    await firstReloaded(page,firstId).locator('textarea').click();
+    assert.equal(await cardUnread(page,firstId),false);
+    const reloaded=firstReloaded(page,firstId);
+    await reloaded.evaluate(()=>{const stop=document.createElement('button');stop.dataset.testid='stop-button';document.body.append(stop);setTimeout(()=>{const answer=document.createElement('article');answer.dataset.messageAuthorRole='assistant';answer.dataset.messageId='after-reload-answer';document.querySelector('.thread').append(answer);stop.remove();},80);});
+    await page.getByRole('button',{name:'Inbox, 1 completed chats to review',exact:true}).waitFor();
+    await reloaded.locator('textarea').click();
+    await page.getByRole('button',{name:'Inbox',exact:true}).waitFor();
+    assert.equal(await cardUnread(page,firstId),false);
+    console.log('PASS: unread counts and notes survive reload and export; mark-all and in-chat interaction clear completions');
     console.log('PASS: silent saving, conversation navigation, export and reload');
 
     if(process.env.DECK_SCREENSHOT){
@@ -167,3 +239,6 @@ const fixture = `<!doctype html><html><head><meta charset="utf-8"><title>ChatGPT
     console.log('PASS: ordinary ChatGPT tabs remain untouched; no browser script errors');
   }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exit(1);});
+
+async function cardUnread(page,id){return (await page.locator(`[data-column-id="${id}"] .column-activity .count-badge`).getAttribute('hidden')) === null;}
+function firstReloaded(page,id){return page.frame({name:`chatdeck-column-${id}`});}

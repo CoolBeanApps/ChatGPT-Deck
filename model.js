@@ -15,7 +15,42 @@
     return url.href;
   }
   function newColumn(name = "New chat", color = COLORS[0]) {
-    return {id: uid(), title: name, url: "https://chatgpt.com/", color, tint: 0, width: 420};
+    return {id: uid(), title: name, url: "https://chatgpt.com/", color, tint: 0, width: 420, activity: normalizeActivity()};
+  }
+  function normalizeActivity(value = {}) {
+    return {
+      conversation: typeof value?.conversation === "string" ? value.conversation.slice(0, 2048) : "",
+      completionKey: typeof value?.completionKey === "string" ? value.completionKey.slice(0, 512) : "",
+      unread: value?.unread === true,
+      responding: value?.responding === true,
+      completed: value?.completed === true
+    };
+  }
+  function observeActivity(previous, report) {
+    const activity = normalizeActivity(previous);
+    const conversation = new URL(normalizeURL(report.url)).pathname;
+    const sameConversation = activity.conversation === conversation;
+    // A new chat acquiring its permanent URL during a response is still the same run.
+    if (!sameConversation && !(activity.responding && report.status !== "Sign in")) {
+      Object.assign(activity, normalizeActivity());
+    }
+    activity.conversation = conversation;
+    if (report.status === "Responding") {
+      activity.responding = true;
+      activity.completed = false;
+    } else if (report.status === "Completed") {
+      const key = typeof report.completionKey === "string" ? report.completionKey.slice(0, 512) : "";
+      const changedResponse = sameConversation && activity.completionKey && key && key !== activity.completionKey;
+      // The first loaded historical answer establishes a baseline, not a notification.
+      activity.unread = activity.unread || activity.responding || !!changedResponse;
+      activity.completionKey = key;
+      activity.responding = false;
+      activity.completed = true;
+    } else if (report.status === "Ready" || report.status === "Sign in") {
+      activity.responding = false;
+      activity.completed = false;
+    }
+    return activity;
   }
   function newWorkspace(name = "Workspace") {
     return {id: uid(), title: name, columns: []};
@@ -23,7 +58,7 @@
   function defaultState() {
     const workspace = newWorkspace("My workspace");
     workspace.columns.push(newColumn("First chat", COLORS[1]), newColumn("Second chat", COLORS[3]));
-    return {version: 1, appearanceVersion: 2, activeWorkspaceId: workspace.id, workspaces: [workspace]};
+    return {version: 1, appearanceVersion: 2, activeWorkspaceId: workspace.id, workspaces: [workspace], notes: ""};
   }
   function normalizeState(input) {
     if (!input || input.version !== 1 || !Array.isArray(input.workspaces) || !input.workspaces.length) {
@@ -47,13 +82,14 @@
             color: /^#[0-9a-f]{6}$/i.test(column.color) ? column.color : COLORS[0],
             // The first release had a blue base. Upgrade that appearance to black once.
             tint: input.appearanceVersion === 2 && Number.isFinite(Number(column.tint)) ? clamp(column.tint, 0, 25) : 0,
-            width: Number.isFinite(Number(column.width)) ? clamp(column.width, 320, 1000) : 420
+            width: Number.isFinite(Number(column.width)) ? clamp(column.width, 320, 1000) : 420,
+            activity: normalizeActivity(column.activity)
           };
         })
       };
     });
     const activeWorkspaceId = workspaces.some(w => w.id === input.activeWorkspaceId) ? input.activeWorkspaceId : workspaces[0].id;
-    return {version: 1, appearanceVersion: 2, activeWorkspaceId, workspaces};
+    return {version: 1, appearanceVersion: 2, activeWorkspaceId, workspaces, notes: typeof input.notes === "string" ? input.notes : ""};
   }
   function surface(color, percent = 0) {
     const base = [0, 0, 0];
@@ -61,7 +97,7 @@
     const strength = clamp(percent, 0, 25) / 100;
     return "#" + base.map((b, i) => Math.round(b * (1 - strength) + rgb[i] * strength).toString(16).padStart(2, "0")).join("");
   }
-  const api = {COLORS, uid, clamp, normalizeURL, newColumn, newWorkspace, defaultState, normalizeState, surface};
+  const api = {COLORS, uid, clamp, normalizeURL, newColumn, newWorkspace, defaultState, normalizeState, normalizeActivity, observeActivity, surface};
   root.DeckModel = api;
   if (typeof module !== "undefined") module.exports = api;
 })(globalThis);

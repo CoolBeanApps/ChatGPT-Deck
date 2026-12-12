@@ -1,8 +1,8 @@
-# ChatGPT Deck 1.1.0
+# ChatGPT Deck 1.2.0
 
-A minimal, horizontally scrolling workspace of independent ChatGPT conversations. Black background, square columns, and one title plus a three-dot menu per column.
+A horizontally scrolling workspace of independent ChatGPT conversations, with activity indicators, an inbox for completed chats, and a notepad. Black background, square columns, and compact headers.
 
-## Update from 1.0.0
+## Update from 1.0.0 or 1.1.0
 
 1. Extract the new ZIP.
 2. Copy the contents of its `chatgpt-deck` folder into the **same folder** you originally loaded in Chrome. Replace the old files.
@@ -34,15 +34,26 @@ Keep the extracted folder in place. There is no build step, server, API key, or 
 - **Workspaces:** click a tab to switch; the small **+** beside the tabs creates another workspace. Double-click a workspace tab to rename it.
 - **Backups:** open the workspace's **⋯ → Workspace settings** to export or import your layout.
 
-The deck has no branding toolbar, status footer, or saved-layout indicator. Changes save automatically. A temporary message appears if saving fails.
+The deck has no branding toolbar or status footer. Changes save automatically. A temporary message appears if saving fails.
 
 ChatGPT's repeated native headers, sidebar controls, share control, and summary control are hidden inside deck panels. Conversation messages, message actions, the composer, and native dialogs remain available. Ordinary ChatGPT tabs keep their normal interface.
+
+## Chat activity, inbox, and notes
+
+- **Chat indicators:** each column header shows Working while a response runs, Done after an assistant response ends, or Ready when the composer is available without a completed answer. Loading, Not loaded, Sign in, and Check chat describe panels that are not ready.
+- **Workspace tabs:** a spinner means one or more chats are working. A numbered badge counts distinct chats with completed responses you have not reviewed, including chats in other workspaces. Repeated status reports do not increase the count.
+- **Review completions:** click Inbox at the top right to see completed chats across all workspaces. Choose an entry to switch workspace and jump to that chat. Clicking its column title, using Jump to column, or interacting inside the chat also marks it read. Switching workspaces alone does not clear unread completions. The column menu has Mark as read, and Inbox has Mark all read.
+- **Browser tab count:** the deck's browser-tab title also shows the total unread count, for example `(2) ChatGPT Deck`.
+- **Notepad:** click Notes at the top right. The notepad stays open while you work, is shared across your workspaces, and saves as you type on this device. Close it with its close button, Notes, or Escape. Opening Notes does not mark chats read.
+- **Backups:** layout exports include notes and unread completion metadata. Keep the same extension folder when updating to retain them.
+
+Old answers shown when a conversation first loads establish a baseline and do not create inbox items. The extension watches ChatGPT's response controls and message-role/identifier metadata. Done means the response has ended, including a response stopped by the user; it does not certify that a requested task succeeded. Chats must have been loaded in the deck for activity tracking. Panels kept loaded in another workspace continue to report activity while the browser runs them. Chats opened only in unrelated browser tabs are not monitored.
 
 ## Loading and memory
 
 There is no fixed column count limit. New panels load when you reach them. Once opened, panels remain loaded while scrolling, reordering, expanding, or switching workspace. Every opened chat consumes browser memory, so a large number of active chats can slow down your computer. Chrome may independently throttle or discard pages under pressure.
 
-The saved layout contains titles, colors, tint strengths, widths, order, and conversation links. It does not save chat messages or unsent drafts. Closing or refreshing the deck, changing its conversations, removing columns, or importing a layout can lose unsent drafts. ChatGPT may not retain temporary chats after reopening.
+The saved layout contains titles, colors, tint strengths, widths, order, conversation links, unread completion metadata, and your notepad. It does not save chat messages or unsent chat drafts. Closing or refreshing the deck, changing its conversations, removing columns, or importing a layout can lose unsent chat drafts. ChatGPT may not retain temporary chats after reopening.
 
 ## If a panel needs sign-in or stays blank
 
@@ -53,13 +64,13 @@ The extension uses ChatGPT pages on the same `chatgpt.com` origin. It does not r
 ## Privacy and permissions
 
 - Site access is restricted to `https://chatgpt.com/*`.
-- `storage` saves the deck configuration locally; `unlimitedStorage` avoids a fixed extension storage quota for large layouts. Physical disk and memory limits still apply.
+- `storage` saves the deck configuration, completion metadata, and notes locally; `unlimitedStorage` avoids a fixed extension storage quota for large layouts. Physical disk and memory limits still apply.
 - There is no analytics service, external server, or custom ChatGPT API integration.
 - The extension does not collect credentials, use the cookie API, read message text, or send chat content to a third party.
 - It reads conversation names and links already present in ChatGPT's sidebar or loaded panels to populate the local chat picker. It does not fetch an account's entire history through a private API.
-- It observes panel addresses, document titles, composer availability, and whether a response is running. Running/page-loaded status is kept internal, with no visible status row.
+- It observes panel addresses, document titles, composer availability, response controls, and message roles/identifiers to display activity and track unread completions. It does not read or store the text of messages.
 - It opens existing ChatGPT controls when you request a native chat rename.
-- Exported layouts contain configuration and conversation links, not authentication cookies or message text.
+- Exported layouts contain configuration, conversation links, completion metadata, and your notepad, without authentication cookies or chat message text.
 
 ## Remove
 

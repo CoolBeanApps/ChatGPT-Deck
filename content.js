@@ -33,6 +33,7 @@
       left: ["M10 3L5 8l5 5"], right: ["M6 3l5 5-5 5"],
       close: ["M3 3l10 10M13 3L3 13"],
       chat: ["M3 2h10a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H6l-4 3V3a1 1 0 0 1 1-1Z", "M5 6h6M5 9h4"],
+      notes: ["M3 2h10v12H3Z", "M5 5h6M5 8h6M5 11h4"],
       grip: ["M6 3h.01M10 3h.01M6 8h.01M10 8h.01M6 13h.01M10 13h.01"]
     };
     function el(tag, attrs = {}, children = []) {
@@ -73,6 +74,7 @@
     let focusedId = null;
     let preFocusScroll = 0;
     let dragId = null;
+    let openPanel = null;
     const views = new Map();
     const recentChats = new Map();
     const workspace = () => state.workspaces.find(w => w.id === state.activeWorkspaceId);
@@ -85,8 +87,37 @@
       {label: "Add column", action: () => editColumn()},
       {label: "New workspace", action: addWorkspace}
     ]), {class: "ellipsis", "aria-label": "Workspace options", "aria-haspopup": "menu"});
-    const workspaceBar = el("div", {class: "workspace-bar"}, [tabs, button("+", addWorkspace, {class: "workspace-add", "aria-label": "New workspace", title: "New workspace"}), el("div", {class: "navigation"}, [jump, workspaceOptions])]);
+    const inboxCount = el("span", {class: "count-badge", hidden: true, "aria-hidden": "true"});
+    const inboxButton = button("Inbox", () => togglePanel("inbox"), {class: "panel-toggle", "aria-expanded": "false", "aria-controls": "deck-inbox"});
+    inboxButton.append(inboxCount);
+    const notesButton = el("button", {type: "button", class: "panel-toggle", "aria-label": "Notepad", title: "Notepad", "aria-expanded": "false", "aria-controls": "deck-notepad", onclick: () => togglePanel("notes")}, [icon("notes"), el("span", {class: "notes-label", text: "Notes"})]);
+    const workspaceBar = el("div", {class: "workspace-bar"}, [tabs, button("+", addWorkspace, {class: "workspace-add", "aria-label": "New workspace", title: "New workspace"}), el("div", {class: "navigation"}, [jump, workspaceOptions, inboxButton, notesButton])]);
     app.append(workspaceBar, panes);
+    const inboxList = el("div", {class: "inbox-list"});
+    const markAllButton = button("Mark all read", () => {
+      for (const w of state.workspaces) for (const column of w.columns) column.activity.unread = false;
+      refreshActivity(); save();
+    });
+    const inboxPanel = el("aside", {id: "deck-inbox", class: "side-panel", "aria-label": "Completed chats inbox", hidden: true}, [
+      el("div", {class: "side-panel-heading"}, [el("h2", {text: "Ready to review"}), iconButton("close", "Close inbox", closeSidePanel)]),
+      el("p", {class: "help", text: "Completed chats stay here until you review them."}),
+      inboxList, markAllButton
+    ]);
+    const notesInput = el("textarea", {class: "notes-input", "aria-label": "Planning notes", placeholder: "Plans, ideas, things to follow up on…", spellcheck: "true", value: state.notes});
+    const notesStatus = el("p", {class: "help", text: "Saved on this device"});
+    const notesPanel = el("aside", {id: "deck-notepad", class: "side-panel", "aria-label": "Notepad", hidden: true}, [
+      el("div", {class: "side-panel-heading"}, [el("h2", {text: "Notepad"}), iconButton("close", "Close notepad", closeSidePanel)]),
+      notesInput, notesStatus
+    ]);
+    notesInput.addEventListener("input", () => {
+      const value = notesInput.value;
+      state.notes = value;
+      notesStatus.textContent = "Saving…";
+      save().then(saved => {
+        if (notesInput.value === value) notesStatus.textContent = saved ? "Saved on this device" : "Notes could not be saved. Copy them before closing.";
+      });
+    });
+    app.append(inboxPanel, notesPanel);
     root.append(app);
     document.title = "ChatGPT Deck";
 
@@ -98,9 +129,92 @@
       toastTimer = setTimeout(() => node.remove(), 4500);
     }
     function save() {
-      if (loadError) return;
+      if (loadError) return Promise.resolve(false);
       const snapshot = JSON.parse(JSON.stringify(state));
-      writes = writes.catch(() => {}).then(() => chrome.storage.local.set({chatdeck: snapshot})).catch(() => notify("The layout could not be saved. Export a backup from Workspace settings."));
+      writes = writes.catch(() => {}).then(() => chrome.storage.local.set({chatdeck: snapshot})).then(() => true).catch(() => { notify("Changes could not be saved. Export a backup from Workspace settings."); return false; });
+      return writes;
+    }
+    function closeSidePanel(restoreFocus = true) {
+      const trigger = openPanel === "notes" ? notesButton : inboxButton;
+      openPanel = null;
+      notesPanel.hidden = inboxPanel.hidden = true;
+      notesButton.setAttribute("aria-expanded", "false"); inboxButton.setAttribute("aria-expanded", "false");
+      if (restoreFocus) trigger.focus();
+    }
+    function togglePanel(name) {
+      if (openPanel === name) { closeSidePanel(); return; }
+      closeMenu();
+      openPanel = name;
+      notesPanel.hidden = name !== "notes"; inboxPanel.hidden = name !== "inbox";
+      notesButton.setAttribute("aria-expanded", String(name === "notes")); inboxButton.setAttribute("aria-expanded", String(name === "inbox"));
+      if (name === "notes") notesInput.focus();
+      else { renderInbox(); inboxPanel.querySelector("button")?.focus(); }
+    }
+    function markRead(column) {
+      if (!column.activity.unread) return;
+      column.activity.unread = false;
+      refreshActivity(); save();
+    }
+    function renderInbox() {
+      if (openPanel !== "inbox") return;
+      const entries = state.workspaces.flatMap(w => w.columns.filter(c => c.activity.unread).map(column => ({w, column})));
+      // Keep focused rows intact when a repeated panel report changes nothing.
+      const key = JSON.stringify(entries.map(({w, column}) => [w.id, w.title, column.id, column.title]));
+      markAllButton.disabled = entries.length === 0;
+      if (inboxList.dataset.entries === key) return;
+      inboxList.dataset.entries = key;
+      inboxList.replaceChildren();
+      for (const {w, column} of entries) {
+        inboxList.append(el("button", {type: "button", class: "inbox-entry", "aria-label": `Review ${column.title} in ${w.title}`, onclick: () => {
+          closeSidePanel(false); switchWorkspace(w.id); goTo(column.id);
+        }}, [el("span", {class: "inbox-title", text: column.title}), el("span", {class: "help", text: w.title})]));
+      }
+      if (!entries.length) inboxList.append(el("p", {class: "inbox-empty", text: "You're all caught up. Newly completed chats will appear here."}));
+    }
+    function refreshActivity() {
+      let total = 0;
+      for (const w of state.workspaces) {
+        const count = w.columns.filter(c => c.activity.unread).length;
+        total += count;
+        const view = views.get(w.id);
+        let running = 0;
+        for (const record of view?.columns.values() || []) {
+          if (record.status === "Responding") running++;
+          paintActivity(record);
+        }
+        const tab = [...tabs.children].find(node => node.dataset.workspaceId === w.id);
+        if (tab) {
+          const badge = tab.querySelector(".count-badge");
+          badge.hidden = !count; badge.textContent = String(count);
+          tab.querySelector(".working-dot").hidden = !running;
+          tab.title = [running ? `${running} working` : "", count ? `${count} completed chats to review` : "", "Double-click to rename"].filter(Boolean).join(" · ");
+          tab.setAttribute("aria-label", w.title + (count ? `, ${count} completed chats to review` : "") + (running ? `, ${running} working` : ""));
+        }
+      }
+      inboxCount.hidden = !total; inboxCount.textContent = String(total);
+      inboxButton.setAttribute("aria-label", total ? `Inbox, ${total} completed chats to review` : "Inbox");
+      document.title = total ? `(${total}) ChatGPT Deck` : "ChatGPT Deck";
+      const current = workspace();
+      const indexedColumns = new Map(current.columns.map((column, index) => [column.id, {column, index}]));
+      for (const option of jump.options) {
+        const entry = indexedColumns.get(option.value);
+        if (!entry) continue;
+        const {column, index} = entry;
+        const record = views.get(current.id)?.columns.get(column.id);
+        const suffix = record?.status === "Responding" ? " · Working" : column.activity.unread ? " · Done, unread" : "";
+        option.textContent = `${index + 1}. ${column.title}${suffix}`;
+      }
+      renderInbox();
+    }
+    function paintActivity(record) {
+      const activity = record.column.activity;
+      const status = record.status;
+      const labels = {Responding: "Working", Completed: "Done", Ready: "Ready", "Sign in": "Sign in", "Page loaded": "Loading", Loading: "Loading", "Check panel": "Check chat", "Waiting to load": activity.completed ? "Done" : "Not loaded"};
+      record.activityLabel.textContent = labels[status] || "Ready";
+      record.activityIndicator.dataset.state = status === "Waiting to load" && activity.completed ? "Completed" : status;
+      record.activityIndicator.setAttribute("aria-label", `Chat status: ${record.activityLabel.textContent}${activity.unread ? ", unread completion" : ""}`);
+      record.activityIndicator.title = activity.unread ? "Completed response to review. Click the chat title or interact with the chat to mark it read." : `Chat status: ${record.activityLabel.textContent}`;
+      record.unreadBadge.hidden = !activity.unread;
     }
     function closeMenu() { if (menu) { menu.anchor.setAttribute("aria-expanded", "false"); menu.node.remove(); menu = null; } }
     function showMenu(anchor, items) {
@@ -142,13 +256,15 @@
     function updateChrome() {
       tabs.replaceChildren();
       state.workspaces.forEach(w => {
-        const node = button(w.title, () => switchWorkspace(w.id), {class: "tab", role: "tab", "aria-selected": String(w.id === state.activeWorkspaceId), title: "Double-click to rename"});
+        const node = el("button", {type: "button", class: "tab", role: "tab", "aria-selected": String(w.id === state.activeWorkspaceId), onclick: () => switchWorkspace(w.id)}, [el("span", {class: "tab-name", text: w.title}), el("span", {class: "working-dot", hidden: true, "aria-hidden": "true"}), el("span", {class: "count-badge", hidden: true, "aria-hidden": "true"})]);
+        node.dataset.workspaceId = w.id;
         node.addEventListener("dblclick", () => openLayout());
         tabs.append(node);
       });
       const current = workspace();
       jump.replaceChildren(el("option", {value: "", text: "Jump to column"}));
       current.columns.forEach((column, i) => jump.append(el("option", {value: column.id, text: `${i + 1}. ${column.title}`})));
+      refreshActivity();
     }
     function getView(w = workspace()) {
       if (views.has(w.id)) return views.get(w.id);
@@ -183,6 +299,7 @@
       record.options.setAttribute("aria-label", record.options.title);
       record.resize.setAttribute("aria-valuenow", String(Math.round(column.width)));
       record.resize.setAttribute("aria-label", `Resize ${column.title}`);
+      paintActivity(record);
       if (record.frame) {
         record.frame.title = column.title;
         sendAppearance(record);
@@ -206,7 +323,7 @@
       card.dataset.columnId = column.id;
       card.style.order = String(w.columns.indexOf(column));
       const name = el("span", {text: column.title});
-      const titleButton = el("button", {type: "button", class: "column-title", ondblclick: () => editColumn(column)}, [name]);
+      const titleButton = el("button", {type: "button", class: "column-title", onclick: () => markRead(column), ondblclick: () => editColumn(column)}, [name]);
       titleButton.draggable = true;
       titleButton.addEventListener("dragstart", event => { dragId = column.id; event.dataTransfer.setData("text/plain", column.id); event.dataTransfer.effectAllowed = "move"; });
       titleButton.addEventListener("dragend", () => { dragId = null; });
@@ -220,16 +337,20 @@
         {label: "Rename ChatGPT chat", action: () => requestRename(record)},
         {label: focusedId === column.id ? "Restore columns" : "Expand column", action: () => toggleFocus(column.id)},
         {label: "Open in regular tab", action: () => window.open(column.url, "_blank", "noopener")},
+        {label: "Mark as read", disabled: !column.activity.unread, action: () => markRead(column)},
         {label: "Move left", separator: true, disabled: w.columns.indexOf(column) === 0, action: () => { reorder(w, column.id, w.columns.indexOf(column) - 1); goTo(column.id); }},
         {label: "Move right", disabled: w.columns.indexOf(column) === w.columns.length - 1, action: () => { reorder(w, column.id, w.columns.indexOf(column) + 1); goTo(column.id); }},
         {label: "Remove column", separator: true, danger: true, action: () => removeColumn(w, column)}
       ]), {class: "ellipsis", "aria-haspopup": "menu"});
-      const header = el("div", {class: "column-header"}, [titleButton, options]);
+      const activityLabel = el("span");
+      const unreadBadge = el("span", {class: "count-badge", text: "1", hidden: true, "aria-hidden": "true"});
+      const activityIndicator = el("span", {class: "column-activity"}, [el("span", {class: "activity-dot", "aria-hidden": "true"}), activityLabel, unreadBadge]);
+      const header = el("div", {class: "column-header"}, [titleButton, activityIndicator, options]);
       const placeholder = el("div", {class: "placeholder"}, [button("Load chat", () => loadColumn(record))]);
       const notice = el("div", {class: "panel-notice", hidden: true});
       const body = el("div", {class: "panel-body"}, [notice, placeholder]);
       const resize = el("div", {class: "resize", role: "slider", tabindex: "0", "aria-valuemin": "320", "aria-valuemax": "1000", "aria-orientation": "horizontal"});
-      const record = {card, column, view, name, titleButton, body, placeholder, notice, status: "Waiting to load", resize, options, frame: null, timeout: null};
+      const record = {card, column, view, name, titleButton, activityIndicator, activityLabel, unreadBadge, body, placeholder, notice, status: "Waiting to load", resize, options, frame: null, timeout: null};
       resize.addEventListener("pointerdown", event => {
         if (focusedId || event.button !== 0) return;
         event.preventDefault();
@@ -273,6 +394,7 @@
       record.notice.replaceChildren(el("div", {text}), button("Open in tab", () => window.open(record.column.url, "_blank", "noopener")), button("Reload panel", () => {
         record.notice.hidden = true;
         record.status = "Loading";
+        refreshActivity();
         record.frame.src = frameURL(record.column);
       }));
     }
@@ -291,7 +413,7 @@
       record.body.append(frame);
       record.status = "Loading";
       record.timeout = setTimeout(() => {
-        if (record.status === "Loading") { record.status = "Check panel"; showPanelHelp(record, "This chat has not reported ready. Sign in through a regular ChatGPT tab, then reload this panel."); }
+        if (record.status === "Loading") { record.status = "Check panel"; refreshActivity(); showPanelHelp(record, "This chat has not reported ready. Sign in through a regular ChatGPT tab, then reload this panel."); }
       }, 20000);
       updateChrome();
     }
@@ -300,7 +422,7 @@
       if (focusedId && focusedId !== id) toggleFocus(focusedId);
       const view = getView();
       const record = view.columns.get(id);
-      if (record) { view.deck.scrollTo({left: Math.max(0, record.card.offsetLeft), behavior: "smooth"}); loadColumn(record); }
+      if (record) { view.deck.scrollTo({left: Math.max(0, record.card.offsetLeft), behavior: "smooth"}); loadColumn(record); markRead(record.column); record.titleButton.focus({preventScroll: true}); }
     }
     function scrollDeck(direction) { const deck = getView().deck; deck.scrollBy({left: direction * Math.max(350, deck.clientWidth * .7), behavior: "smooth"}); }
     function toggleFocus(id) {
@@ -436,7 +558,10 @@
           const record = view.columns.get(column.id);
           record.card.setAttribute("aria-label", column.title);
           updateColumn(record);
-          if (changedURL && record.frame) { record.status = "Loading"; record.notice.hidden = true; record.frame.src = frameURL(column); }
+          if (changedURL) {
+            column.activity = M.normalizeActivity();
+            if (record.frame) { record.status = "Loading"; record.notice.hidden = true; record.frame.src = frameURL(column); }
+          }
           closeModal(); updateChrome(); save(); if (!existing) goTo(column.id);
         };
         if (existing && changedURL) confirmAction("Open a different conversation?", "This panel will reload. Any unsent draft in this panel is lost.", "Open conversation", apply);
@@ -460,7 +585,7 @@
       form.append(field("Current workspace title", name), el("div", {class: "modal-actions"}, [el("button", {type: "submit", class: "primary", text: "Save title"})]));
       form.addEventListener("submit", event => { event.preventDefault(); w.title = name.value.trim() || "Workspace"; getView().deck.setAttribute("aria-label", w.title); updateChrome(); save(); closeModal(); });
       box.append(form);
-      box.append(el("div", {class: "modal-row"}, [el("span", {class: "help", text: "Back up titles, colors, widths, order, and chat links. Messages stay in ChatGPT."}), button("Export layout", () => exportLayout(!!loadError))]));
+      box.append(el("div", {class: "modal-row"}, [el("span", {class: "help", text: "Back up titles, colors, widths, chat links, unread completions, and notepad. Messages stay in ChatGPT."}), button("Export layout", () => exportLayout(!!loadError))]));
       const input = el("input", {type: "file", accept: ".json,application/json", hidden: true});
       input.addEventListener("change", async () => {
         const file = input.files[0]; if (!file) return;
@@ -469,7 +594,7 @@
         catch (error) { notify(error.message || "This backup could not be opened."); return; }
         confirmAction("Restore this layout?", "This replaces the deck layout and closes its current panels. Unsent drafts in those panels are lost.", "Restore layout", () => {
           for (const view of views.values()) { view.observer.disconnect(); for (const record of view.columns.values()) clearTimeout(record.timeout); view.deck.remove(); }
-          views.clear(); focusedId = null; state = next; loadError = ""; switchWorkspace(state.activeWorkspaceId); notify("Layout restored.");
+          views.clear(); focusedId = null; state = next; notesInput.value = state.notes; notesStatus.textContent = "Saved on this device"; loadError = ""; switchWorkspace(state.activeWorkspaceId); notify("Layout restored.");
         });
       });
       box.append(input, el("div", {class: "modal-row"}, [el("span", {class: "help", text: "Restore a previously exported layout."}), button("Import layout", () => input.click())]));
@@ -489,26 +614,35 @@
         if (record) break;
       }
       if (!record) return;
+      if (event.data.type === "chatdeck:read") {
+        if (!record.view.deck.hidden && !record.card.hidden && document.visibilityState === "visible" && !modal && !openPanel) markRead(record.column);
+        return;
+      }
       if (event.data.type === "chatdeck:request-appearance") { sendAppearance(record); return; }
       if (event.data.type === "chatdeck:rename-result") {
         if (!event.data.success) notify("ChatGPT’s rename control was not found. Use Open in regular tab from the column menu to rename this chat.");
         return;
       }
-      if (event.data.type !== "chatdeck:panel" || !["Responding", "Ready", "Sign in", "Page loaded"].includes(event.data.status)) return;
+      if (event.data.type !== "chatdeck:panel" || !["Responding", "Completed", "Ready", "Sign in", "Page loaded"].includes(event.data.status)) return;
       let url;
       try { url = M.normalizeURL(event.data.url); } catch { return; }
       clearTimeout(record.timeout);
+      const activity = M.observeActivity(record.column.activity, {...event.data, url});
+      let changed = JSON.stringify(activity) !== JSON.stringify(record.column.activity);
+      record.column.activity = activity;
       record.status = event.data.status;
       record.card.dataset.status = event.data.status;
       if (typeof event.data.title === "string" && event.data.title.trim() && /\/c\/[^/]+/.test(new URL(url).pathname)) recentChats.set(url, {url, title: event.data.title.slice(0, 160)});
       if (record.pendingRename) { record.pendingRename = false; record.frame.contentWindow.postMessage({type: "chatdeck:rename"}, ORIGIN); }
       if (event.data.status === "Sign in") showPanelHelp(record, "Sign in through a regular ChatGPT tab, then reload this panel.");
       else record.notice.hidden = true;
-      if (record.column.url !== url) { record.column.url = url; save(); }
+      if (record.column.url !== url) { record.column.url = url; changed = true; }
+      refreshActivity();
+      if (changed) save();
     });
     root.addEventListener("pointerdown", event => { if (menu && !menu.node.contains(event.target) && !menu.anchor.contains(event.target)) closeMenu(); });
     root.addEventListener("keydown", event => {
-      if (event.key === "Escape") { if (menu) { const anchor = menu.anchor; closeMenu(); anchor.focus(); } else if (modal) closeModal(); else if (focusedId) toggleFocus(focusedId); }
+      if (event.key === "Escape") { if (menu) { const anchor = menu.anchor; closeMenu(); anchor.focus(); } else if (modal) closeModal(); else if (openPanel) closeSidePanel(); else if (focusedId) toggleFocus(focusedId); }
       if (menu && ["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
         event.preventDefault();
         const items = [...menu.node.querySelectorAll('button:not(:disabled)')];

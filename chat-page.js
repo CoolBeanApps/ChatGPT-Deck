@@ -78,9 +78,10 @@
     paint(); trimChrome();
     let pendingTrim = false;
     const observer = new MutationObserver(() => {
+      report();
       if (!pendingTrim) { pendingTrim = true; requestAnimationFrame(() => { pendingTrim = false; trimChrome(); }); }
     });
-    observer.observe(document.body, {childList: true, subtree: true});
+    observer.observe(document.body, {childList: true, subtree: true, attributes: true, attributeFilter: ["data-is-streaming", "data-testid", "aria-label", "data-message-id"]});
 
     let renameBusy = false;
     function renameConversation() {
@@ -117,16 +118,29 @@
     const report = () => {
       let url;
       try { url = M.normalizeURL(location.href); } catch { return; }
-      const running = !!document.querySelector('[data-testid="stop-button"], button[aria-label="Stop streaming"], button[aria-label="Stop generating"]');
+      // Hidden workspaces have no layout rectangles, but their responses still run.
+      const running = [...document.querySelectorAll('[data-testid="stop-button"], button[aria-label="Stop streaming"], button[aria-label="Stop generating"], [data-is-streaming="true"], .result-streaming')].some(node => !node.hidden && getComputedStyle(node).display !== "none" && getComputedStyle(node).visibility !== "hidden");
       const composer = !!document.querySelector('#prompt-textarea, textarea[data-id], [data-testid="composer-input"]');
       const signIn = !composer && !!document.querySelector('a[href*="/auth/login"], button[data-testid="login-button"], [data-testid="welcome-login-button"]');
-      const status = running ? "Responding" : composer ? "Ready" : signIn ? "Sign in" : "Page loaded";
+      // Only message roles and identifiers are inspected, never message text.
+      const messages = [...document.querySelectorAll('[data-message-author-role]')];
+      const last = messages.at(-1);
+      const completed = last?.getAttribute("data-message-author-role") === "assistant";
+      const status = running ? "Responding" : composer ? (completed ? "Completed" : "Ready") : signIn ? "Sign in" : "Page loaded";
+      const turn = last?.closest('[data-testid^="conversation-turn-"]');
+      const messageId = last?.getAttribute("data-message-id");
+      const turnId = turn?.getAttribute("data-testid");
+      // Stable IDs prevent history hydration or virtualization from creating notifications.
+      const completionKey = completed ? (messageId ? `message:${messageId}` : turnId ? `turn:${turnId}` : `assistant:${messages.length}`) : "";
       const title = document.title.replace(/\s*[|\-]\s*ChatGPT\s*$/i, "").trim().slice(0, 160);
-      const value = JSON.stringify({type: "chatdeck:panel", url, status, title: title === "ChatGPT" ? "" : title});
+      const value = JSON.stringify({type: "chatdeck:panel", url, status, completionKey, title: title === "ChatGPT" ? "" : title});
       if (value !== previous) { window.parent.postMessage(JSON.parse(value), ORIGIN); previous = value; }
       if (!document.documentElement.classList.contains("dark")) document.documentElement.classList.add("dark");
     };
     const timer = setInterval(report, 1200);
+    const reportRead = () => window.parent.postMessage({type: "chatdeck:read"}, ORIGIN);
+    document.addEventListener("pointerdown", reportRead, {capture: true});
+    document.addEventListener("keydown", reportRead, {capture: true});
     window.addEventListener("pagehide", () => { clearInterval(timer); observer.disconnect(); }, {once: true});
     report();
     window.parent.postMessage({type: "chatdeck:request-appearance"}, ORIGIN);

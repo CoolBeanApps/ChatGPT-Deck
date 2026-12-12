@@ -51,3 +51,52 @@ test("the previous release migrates to black while retaining chat links and titl
   migrated.workspaces[0].columns[0].tint = 8;
   assert.equal(M.normalizeState(migrated).workspaces[0].columns[0].tint, 8);
 });
+
+test("historical replies establish a baseline, new replies remain unread until reviewed", () => {
+  const done = {url: "https://chatgpt.com/c/a", status: "Completed", completionKey: "answer-1"};
+  let activity = M.observeActivity(undefined, done);
+  assert.equal(activity.completed, true);
+  assert.equal(activity.unread, false);
+  activity = M.observeActivity(activity, {...done, status: "Responding"});
+  activity = M.observeActivity(activity, {...done, completionKey: "answer-2"});
+  assert.equal(activity.unread, true);
+  activity.unread = false;
+  assert.equal(M.observeActivity(activity, {...done, completionKey: "answer-2"}).unread, false);
+  assert.equal(M.observeActivity(activity, {...done, completionKey: "answer-3"}).unread, true);
+});
+
+test("a quick response and a new chat receiving its permanent URL produce one unread chat", () => {
+  let activity = M.observeActivity(undefined, {url: "https://chatgpt.com/", status: "Ready"});
+  activity = M.observeActivity(activity, {url: "https://chatgpt.com/", status: "Responding"});
+  activity = M.observeActivity(activity, {url: "https://chatgpt.com/c/new", status: "Completed", completionKey: "new-answer"});
+  assert.equal(activity.unread, true);
+  activity = M.observeActivity(activity, {url: "https://chatgpt.com/c/new", status: "Completed", completionKey: "new-answer"});
+  assert.equal(activity.unread, true);
+  activity.unread = false;
+  assert.equal(M.observeActivity(activity, {url: "https://chatgpt.com/c/new", status: "Completed", completionKey: "new-answer"}).unread, false);
+});
+
+test("navigation, readiness and sign-in never create completion notifications", () => {
+  const done = {url: "https://chatgpt.com/c/a", status: "Completed", completionKey: "a"};
+  let activity = M.observeActivity(undefined, done);
+  activity = M.observeActivity(activity, {...done, status: "Responding"});
+  assert.equal(M.observeActivity(activity, {...done, status: "Sign in"}).unread, false);
+  assert.equal(M.observeActivity(activity, {...done, status: "Ready"}).unread, false);
+  activity = M.observeActivity(activity, {...done, completionKey: "b"});
+  assert.equal(activity.unread, true);
+  activity = M.observeActivity(activity, {url: "https://chatgpt.com/c/different", status: "Completed", completionKey: "old-reply"});
+  assert.equal(activity.unread, false);
+});
+
+test("notepad and completion metadata survive backups without retaining invalid activity", () => {
+  const state = M.defaultState();
+  state.notes = "Plan the next release\n- Review the chat inbox";
+  state.workspaces[0].columns[0].activity = {conversation: "/c/a", completionKey: "answer", completed: true, unread: true, responding: false};
+  const restored = M.normalizeState(JSON.parse(JSON.stringify(state)));
+  assert.equal(restored.notes, state.notes);
+  assert.deepEqual(restored.workspaces[0].columns[0].activity, state.workspaces[0].columns[0].activity);
+  assert.deepEqual(M.normalizeActivity({unread: "false", completed: 1}), M.normalizeActivity());
+  delete state.notes; delete state.workspaces[0].columns[0].activity;
+  assert.equal(M.normalizeState(state).notes, "");
+  assert.equal(M.normalizeState(state).workspaces[0].columns[0].activity.unread, false);
+});

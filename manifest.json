@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "ChatGPT Deck",
-  "description": "A horizontally scrolling workspace of named, subtly tinted ChatGPT conversations.",
-  "version": "1.1.0",
+  "description": "A ChatGPT workspace with chat activity indicators, a completed-chat inbox, and a private notepad.",
+  "version": "1.2.0",
   "minimum_chrome_version": "120",
   "permissions": ["storage", "unlimitedStorage"],
   "host_permissions": ["https://chatgpt.com/*"],
