@@ -1,3 +1,13 @@
+# 1.2.0
+
+- Added Working, Done, Ready, and loading/sign-in indicators in chat headers.
+- Added workspace spinners and numbered unread completion badges, plus a total count in the browser tab title.
+- Added an Inbox listing completed chats across workspaces, with direct navigation and read controls.
+- Kept unread completion metadata through reloads and backups, without notifying for the first historical answer loaded in a chat.
+- Added a top-right notepad that saves locally as you type, remains available across workspaces, and is included in backups.
+- Observed response controls on DOM changes as well as a periodic check to catch short responses and activity in hidden workspaces.
+- Kept the existing layout, conversation picker, renaming, resizing, lazy loading, and draft-preserving workspace switching.
+
 # 1.1.0
 
 - Removed the entire branding/Layout/Open ChatGPT/Add Column toolbar.
